@@ -10,10 +10,10 @@ static int compare_str(const void *lhs, const void *rhs) {
     return strcmp(*lhs_str, *rhs_str);
 }
 
-str_array *str_array_alloc(int capacity) {
+StrArray *str_array_alloc(int capacity) {
     assert(capacity > 0);
 
-    str_array *str_arr = malloc(sizeof(str_array));
+    StrArray *str_arr = malloc(sizeof(StrArray));
     if (str_arr == NULL) {
         return NULL;
     }
@@ -30,14 +30,14 @@ str_array *str_array_alloc(int capacity) {
     return str_arr;
 }
 
-void str_array_free(str_array *str_arr) {
+void str_array_free(StrArray *str_arr) {
     if (str_arr) {
         free(str_arr->arr);
     }
     free(str_arr);
 }
 
-int str_array_push(str_array *str_arr, const char *str) {
+int str_array_push(StrArray *str_arr, const char *str) {
     assert(str_arr);
     assert(str);
 
@@ -56,7 +56,7 @@ int str_array_push(str_array *str_arr, const char *str) {
     return 0;
 }
 
-void str_array_lexicographic_sort(str_array *str_arr) {
+void str_array_lexicographic_sort(StrArray *str_arr) {
     if (str_arr) {
         qsort(str_arr->arr, str_arr->size, sizeof(*str_arr->arr), compare_str);
     }

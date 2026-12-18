@@ -19,7 +19,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    str_array *file_name_arr = str_array_alloc(1);
+    StrArray *file_name_arr = str_array_alloc(1);
     if (file_name_arr == NULL) {
         fprintf(stderr, "Error creating an array of strings: out of memory\n");
         return EXIT_FAILURE;

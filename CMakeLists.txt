@@ -3,7 +3,7 @@ project(coreutils C)
 
 set(CMAKE_C_STANDARD 17)
 
-add_executable(coreutils
-        src/ls.c
-        src/str_array.c
+add_executable(ls
+        src/ls/ls.c
+        src/ls/str_array.c
 )
