@@ -39,10 +39,10 @@ static GetDirContentResult get_oom_result() {
     return result;
 }
 
-static GetDirContentResult get_dir_stream_read_failure_result() {
+static GetDirContentResult get_dir_stream_read_failure_result(int error) {
     GetDirContentResult result = { .succeeded = false, .err_msg = NULL, .file_names = NULL };
     char *err_msg_content;
-    if (errno == EBADF) {
+    if (error == EBADF) {
         err_msg_content = "error: invalid directory stream descriptor";
     } else {
         err_msg_content = "error: unknown error";
@@ -126,9 +126,10 @@ GetDirContentResult get_dir_contents(const OptConf *conf, const char *path) {
     }
 
     if (errno) {
+        const int error = errno;
         closedir(dir_stream);
         str_array_free(file_name_arr);
-        return get_dir_stream_read_failure_result();
+        return get_dir_stream_read_failure_result(error);
     }
 
     // Best-effort closure of the directory stream.
