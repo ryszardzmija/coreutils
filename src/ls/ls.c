@@ -6,18 +6,42 @@
 #include <stdbool.h>
 
 #include "str_array.h"
+#include "opt_parser.h"
 
-// TODO: Change the behavior without arguments to exclude files starting with '.'.
-// TODO: Add -a option with the same behavior as the one specifies for ls by the standard.
-// TODO: Make sure to think hard about pointers and their lifetime.
-int main(int argc, char **argv) {
-    bool show_hidden = false;
-
-    if (argc > 1) {
-        if (strcmp(argv[1], "-a") == 0) {
-            show_hidden = true;
-        }
+// Checks whether a string is a dot ref ('.' or '..') under
+// the assumption that it has at least one non-null character
+// and it begins with a dot.
+static bool is_dot_ref(const char *str) {
+    size_t size = strlen(str);
+    if (size > 2) {
+        return false;
     }
+
+    if (size == 2) {
+        return str[1] == '.';
+    }
+
+    if (size == 1) {
+        return true;
+    }
+
+    return false;
+}
+
+int main(int argc, char **argv) {
+    CmdArgsParseResult parse_result = parse_cmd_args(argc, argv);
+    if (!parse_result.parse_succeeded) {
+        if (parse_result.err_msg) {
+            fprintf(stderr, "%s\n", parse_result.err_msg);
+            parse_cmd_free_result(&parse_result);
+        } else {
+            fprintf(stderr, "%s\n", "Error: unknown error occurred");
+        }
+        return EXIT_FAILURE;
+    }
+    OptConf conf = parse_result.conf;
+    // not strictly necessary, but good contract to make sure to logically free the result
+    parse_cmd_free_result(&parse_result);
 
     StrArray *file_name_arr = str_array_alloc(1);
     if (file_name_arr == NULL) {
@@ -28,13 +52,21 @@ int main(int argc, char **argv) {
     DIR *dir_stream = opendir(".");
     if (dir_stream == NULL) {
         fprintf(stderr, "Error opening a directory stream\n");
+        str_array_free(file_name_arr);
         return EXIT_FAILURE;
     }
 
     struct dirent *entry;
     while ((entry = readdir(dir_stream)) != NULL) {
-        if (!show_hidden && entry->d_name[0] == '.') {
-            continue;
+        if (entry->d_name[0] == '.') {
+            if (conf.hfd == HIDDEN_FILES_IGNORE_ALL) {
+                continue;
+            }
+            if (conf.hfd == HIDDEN_FILES_IGNORE_DOT_REFS) {
+                if (is_dot_ref(entry->d_name)) {
+                    continue;
+                }
+            }
         }
 
         str_array_push(file_name_arr, entry->d_name);
@@ -50,8 +82,10 @@ int main(int argc, char **argv) {
 
     if (closedir(dir_stream)) {
         fprintf(stderr, "Error closing the directory stream\n");
+        str_array_free(file_name_arr);
         return EXIT_FAILURE;
     }
 
-    return 0;
+    str_array_free(file_name_arr);
+    return EXIT_SUCCESS;;
 }

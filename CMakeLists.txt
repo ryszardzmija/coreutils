@@ -6,4 +6,5 @@ set(CMAKE_C_STANDARD 17)
 add_executable(ls
         src/ls/ls.c
         src/ls/str_array.c
+        src/ls/opt_parser.c
 )
