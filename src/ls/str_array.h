@@ -1,5 +1,5 @@
-#ifndef COREUTILS_STR_ARRAY_H
-#define COREUTILS_STR_ARRAY_H
+#ifndef COREUTILS_LS_STR_ARRAY_H
+#define COREUTILS_LS_STR_ARRAY_H
 
 #include <stddef.h>
 
@@ -24,4 +24,4 @@ int str_array_push(StrArray *str_arr, const char *str);
 // Sort the given array of strings lexicographically.
 void str_array_lexicographic_sort(StrArray *str_arr);
 
-#endif // COREUTILS_STR_ARRAY_H
+#endif // COREUTILS_LS_STR_ARRAY_H
