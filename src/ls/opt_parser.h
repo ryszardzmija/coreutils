@@ -1,18 +1,31 @@
 #ifndef COREUTILS_LS_OPT_PARSER_H
 #define COREUTILS_LS_OPT_PARSER_H
 
-#include <stdbool.h>
-
 #include "opt_conf.h"
+#include "str_array.h"
 
-typedef struct CmdArgsParseResult_ {
-    bool parse_succeeded;
-    char *err_msg;
+enum ParseStatus {
+    PARSE_STATUS_SUCCEEDED,
+    PARSE_STATUS_FAILED_MISSING_REQ_ARG,
+    PARSE_STATUS_FAILED_UNRECOGNIZED_OPT,
+    PARSE_STATUS_FAILED_OOM,
+};
+
+typedef struct {
     OptConf conf;
+    StrArray *paths;
+} ParsedInput;
+
+// Tagged union representing the result of command line arguments parsing.
+typedef struct {
+    enum ParseStatus status;
+
+    union {
+        ParsedInput parsed_input;
+        char failed_opt;
+    };
 } CmdArgsParseResult;
 
 CmdArgsParseResult parse_cmd_args(int argc, char **argv);
-
-void parse_cmd_free_result(CmdArgsParseResult *parse_result);
 
 #endif // COREUTILS_LS_OPT_PARSER_H

@@ -1,13 +1,11 @@
 #include "opt_parser.h"
 
-#include "opt_conf.h"
-
 #include <unistd.h>
 #include <assert.h>
 #include <stdbool.h>
-#include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
+
+#include "opt_conf.h"
 
 static void apply_hidden_file_display(OptConf *conf, char opt) {
     switch (opt) {
@@ -20,71 +18,59 @@ static void apply_hidden_file_display(OptConf *conf, char opt) {
             }
             break;
         default:
-            assert(false && "Unknown option for hidden file display modification.");
+            assert(false && "Invalid switch argument.");
+            abort();
     }
-}
-
-static void apply_failure_with_error_message(CmdArgsParseResult *parse_result, const char *fmt_str) {
-    parse_result->parse_succeeded = false;
-
-    char *err_msg = malloc(strlen(fmt_str) + 2);  // Handle null and option character.
-    if (err_msg == NULL) {
-        // Mark err_msg as missing such that deallocation logic
-        // can disambiguate this case.
-        parse_result->err_msg = NULL;
-        return;
-    }
-
-    sprintf(err_msg, fmt_str, (char) optopt);
-    parse_result->err_msg = err_msg;
-}
-
-static void apply_unrecognized_option(CmdArgsParseResult *parse_result) {
-    apply_failure_with_error_message(parse_result, "error: unexpected argument '-%c' found");
-}
-
-static void apply_missing_required_arg(CmdArgsParseResult *parse_result) {
-    apply_failure_with_error_message(parse_result, "error: a value is required for '-%c' but none was supplied");
 }
 
 CmdArgsParseResult parse_cmd_args(int argc, char **argv) {
-    CmdArgsParseResult result = {
-        .parse_succeeded = true,
-        .err_msg = NULL,
-        .conf = { .hfd = HIDDEN_FILES_IGNORE_ALL, .one_file_per_line = false, }
+    OptConf conf = {
+        .hfd = HIDDEN_FILES_IGNORE_ALL,
+        .one_file_per_line = false,
     };
 
     const char *recognized_opts = ":aA1";
     int opt;
-    bool finished = false;
-    while (!finished && (opt = getopt(argc, argv, recognized_opts)) != -1) {
+    while ((opt = getopt(argc, argv, recognized_opts)) != -1) {
         switch (opt) {
             case '?':
-                apply_unrecognized_option(&result);
-                finished = true;
-                break;
+                return (CmdArgsParseResult) {
+                    .status = PARSE_STATUS_FAILED_UNRECOGNIZED_OPT,
+                    .failed_opt = (char) optopt,
+                };
             case ':':
-                apply_missing_required_arg(&result);
-                finished = true;
-                break;
+                return (CmdArgsParseResult) {
+                    .status = PARSE_STATUS_FAILED_MISSING_REQ_ARG,
+                    .failed_opt = (char) optopt,
+                };
             case 'a':
             case 'A':
-                apply_hidden_file_display(&result.conf, (char) opt);
+                apply_hidden_file_display(&conf, (char) opt);
                 break;
             case '1':
-                result.conf.one_file_per_line = true;
+                conf.one_file_per_line = true;
                 break;
             default:
-                assert(false && "Unhandled getopt() return value.");
+                assert(false && "Unhandled switch argument returned by getopt().");
+                abort();
         }
     }
 
-    return result;
-}
-
-void parse_cmd_free_result(CmdArgsParseResult *parse_result) {
-    if (parse_result->err_msg) {
-        free(parse_result->err_msg);
-        parse_result->err_msg = NULL;
+    const int path_ind = optind;
+    // There are arc - path_ind arguments following the options.
+    StrArray *paths = str_array_alloc(argc - path_ind);
+    if (paths == NULL) {
+        return (CmdArgsParseResult) {
+            .status = PARSE_STATUS_FAILED_OOM,
+        };
     }
+
+    for (int i = path_ind; i < argc; i++) {
+        str_array_push_copy(paths, argv[i]);
+    }
+
+    return (CmdArgsParseResult) {
+        .status = PARSE_STATUS_SUCCEEDED,
+        .parsed_input = { .conf = conf, .paths = paths },
+    };
 }

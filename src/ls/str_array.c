@@ -16,7 +16,8 @@ static int grow_capacity(StrArray *str_arr) {
     assert(str_arr);
 
     const float growth_factor = str_arr->capacity < FAST_CAP_GROWTH_LIMIT ? 2.0f : 1.25f;
-    const size_t new_cap = (size_t) ((float) str_arr->capacity * growth_factor);
+    const size_t mul_cap = str_arr->capacity == 0 ? 1 : str_arr->capacity;
+    const size_t new_cap = (size_t) ((float) mul_cap * growth_factor);
     char **new_arr = realloc(str_arr->arr, new_cap * sizeof(*str_arr->arr));
     if (new_arr == NULL) {
         return -1;
@@ -43,8 +44,6 @@ static int push_element(StrArray *str_arr, char *str) {
 }
 
 StrArray *str_array_alloc(size_t capacity) {
-    assert(capacity > 0);
-
     StrArray *str_arr = malloc(sizeof(StrArray));
     if (str_arr == NULL) {
         return NULL;
@@ -74,7 +73,6 @@ void str_array_free(StrArray *str_arr) {
 
 int str_array_reserve(StrArray *str_arr, size_t capacity) {
     assert(str_arr);
-    assert(capacity > 0);
 
     if (capacity <= str_arr->size) {
         return 0;

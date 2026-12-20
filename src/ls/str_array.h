@@ -11,7 +11,6 @@ typedef struct StrArray_ {
 } StrArray;
 
 // Create an empty dynamic array of strings with a given initial capacity.
-// Initial capacity must be a positive integer.
 StrArray *str_array_alloc(size_t capacity);
 
 // Free the dynamic array of strings pointed to by pointer str_arr.
@@ -19,8 +18,8 @@ StrArray *str_array_alloc(size_t capacity);
 void str_array_free(StrArray *str_arr);
 
 // Reserve memory for the number of elements given by capacity. If the given
-// capacity is smaller than the current size of the array this function is a noop.
-// On success returns zero, on error returns a non-zero integer.
+// capacity is smaller than or equal to the current size of the array this
+// function is a noop. On success returns zero, on error returns a non-zero integer.
 int str_array_reserve(StrArray *str_arr, size_t capacity);
 
 // Insert the given string str at the end of the given dynamic array.
