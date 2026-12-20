@@ -51,10 +51,10 @@ CmdArgsParseResult parse_cmd_args(int argc, char **argv) {
     CmdArgsParseResult result = {
         .parse_succeeded = true,
         .err_msg = NULL,
-        .conf = { .hfd = HIDDEN_FILES_IGNORE_ALL }
+        .conf = { .hfd = HIDDEN_FILES_IGNORE_ALL, .one_file_per_line = false, }
     };
 
-    const char *recognized_opts = ":aA";
+    const char *recognized_opts = ":aA1";
     int opt;
     bool finished = false;
     while (!finished && (opt = getopt(argc, argv, recognized_opts)) != -1) {
@@ -70,6 +70,9 @@ CmdArgsParseResult parse_cmd_args(int argc, char **argv) {
             case 'a':
             case 'A':
                 apply_hidden_file_display(&result.conf, (char) opt);
+                break;
+            case '1':
+                result.conf.one_file_per_line = true;
                 break;
             default:
                 assert(false && "Unhandled getopt() return value.");

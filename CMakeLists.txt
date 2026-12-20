@@ -8,4 +8,6 @@ add_executable(ls
         src/ls/str_array.c
         src/ls/opt_parser.c
         src/ls/dir_content.c
+        src/ls/output_writer.c
+        src/ls/filename_escape.c
 )

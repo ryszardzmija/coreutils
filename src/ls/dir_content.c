@@ -7,7 +7,7 @@
 #include <string.h>
 
 static GetDirContentResult get_dir_stream_open_failure_result(const char *path) {
-    GetDirContentResult result = { .succeeded = false, .err_msg = NULL, .file_names = NULL };
+    GetDirContentResult result = { .succeeded = false, .err_msg = NULL, .filenames = NULL };
 
     const char *fmt_str = "error: could not open directory %s";
     // Take into account the fact that %s is replaced by path in the format string in the calculation.
@@ -23,7 +23,7 @@ static GetDirContentResult get_dir_stream_open_failure_result(const char *path) 
 }
 
 static GetDirContentResult get_oom_result() {
-    GetDirContentResult result = { .succeeded = false, .err_msg = NULL, .file_names = NULL };
+    GetDirContentResult result = { .succeeded = false, .err_msg = NULL, .filenames = NULL };
 
     // Make sure that the error message is dynamically allocated such that
     // it can be released using free().
@@ -40,7 +40,7 @@ static GetDirContentResult get_oom_result() {
 }
 
 static GetDirContentResult get_dir_stream_read_failure_result(int error) {
-    GetDirContentResult result = { .succeeded = false, .err_msg = NULL, .file_names = NULL };
+    GetDirContentResult result = { .succeeded = false, .err_msg = NULL, .filenames = NULL };
     char *err_msg_content;
     if (error == EBADF) {
         err_msg_content = "error: invalid directory stream descriptor";
@@ -79,24 +79,14 @@ static bool is_dot_ref(const char *str) {
     return false;
 }
 
-static const char *allocate_filename_str(const char *file_name_content) {
-    char *file_name = malloc(strlen(file_name_content) + 1);
-    if (file_name == NULL) {
-        return NULL;
-    }
-
-    strcpy(file_name, file_name_content);
-    return file_name;
-}
-
 GetDirContentResult get_dir_contents(const OptConf *conf, const char *path) {
     DIR *dir_stream = opendir(path);
     if (dir_stream == NULL) {
         return get_dir_stream_open_failure_result(path);
     }
 
-    StrArray *file_name_arr = str_array_alloc(1);
-    if (file_name_arr == NULL) {
+    StrArray *filename_arr = str_array_alloc(1);
+    if (filename_arr == NULL) {
         closedir(dir_stream);
         return get_oom_result();
     }
@@ -115,27 +105,24 @@ GetDirContentResult get_dir_contents(const OptConf *conf, const char *path) {
             }
         }
 
-        const char *file_name_copy = allocate_filename_str(entry->d_name);
-        if (file_name_copy == NULL) {
+        if (str_array_push_copy(filename_arr, entry->d_name)) {
             closedir(dir_stream);
-            str_array_free(file_name_arr);
+            str_array_free(filename_arr);
             return get_oom_result();
         }
-
-        str_array_push(file_name_arr, file_name_copy);
     }
 
     if (errno) {
         const int error = errno;
         closedir(dir_stream);
-        str_array_free(file_name_arr);
+        str_array_free(filename_arr);
         return get_dir_stream_read_failure_result(error);
     }
 
     // Best-effort closure of the directory stream.
     closedir(dir_stream);
 
-    return (GetDirContentResult) { .succeeded = true, .err_msg = NULL, .file_names = file_name_arr };
+    return (GetDirContentResult) { .succeeded = true, .err_msg = NULL, .filenames = filename_arr };
 }
 
 void dir_contents_free_result(GetDirContentResult *content_result) {

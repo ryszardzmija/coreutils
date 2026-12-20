@@ -1,11 +1,15 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "dir_content.h"
 #include "opt_parser.h"
 #include "str_array.h"
+#include "output_writer.h"
 
 int main(int argc, char **argv) {
+    // TODO: Remove dynamic memory allocation from the error message.
+    // TODO: This passing of ownership needs to be simplified.
     CmdArgsParseResult parse_result = parse_cmd_args(argc, argv);
     if (!parse_result.parse_succeeded) {
         if (parse_result.err_msg) {
@@ -16,11 +20,10 @@ int main(int argc, char **argv) {
         }
         return EXIT_FAILURE;
     }
-    OptConf conf = parse_result.conf;
-    // not strictly necessary, but good contract to make sure to logically free the result
-    parse_cmd_free_result(&parse_result);
+    const OptConf conf = parse_result.conf;
 
     GetDirContentResult dir_content_result = get_dir_contents(&conf, ".");
+    // TODO: Same as above.
     if (!dir_content_result.succeeded) {
         if (dir_content_result.err_msg) {
             fprintf(stderr, "%s\n", dir_content_result.err_msg);
@@ -31,23 +34,17 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
 
-    StrArray *file_names = dir_content_result.file_names;
+    StrArray *filenames = dir_content_result.filenames;
 
-    str_array_lexicographic_sort(file_names);
+    str_array_lexicographic_sort(filenames);
 
-    for (int i = 0; i < file_names->size; i++) {
-        printf("%s  ", file_names->arr[i]);
+    const WriteDirContentsResult write_result = write_dir_contents(filenames, &conf);
+    if (!write_result.succeeded) {
+        fprintf(stderr, "error: %s\n", strerror(write_result.error_code));
+        str_array_free(filenames);
+        return EXIT_FAILURE;
     }
 
-    printf("%c", '\n');
-
-    // TODO: Find a better way to manage the lifetime of memory storing
-    // TODO: the directory contents.
-    // Release strings allocated for file names.
-    for (int i = 0; i < file_names->size; i++) {
-        free((void *) file_names->arr[i]);
-    }
-
-    str_array_free(file_names);
-    return EXIT_SUCCESS;;
+    str_array_free(filenames);
+    return EXIT_SUCCESS;
 }

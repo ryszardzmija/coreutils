@@ -9,7 +9,7 @@
 typedef struct GetDirContentResult_ {
     bool succeeded;        // Whether retrieval of directory contents succeeded.
     char *err_msg;         // Dynamically allocated string containing the error message.
-    StrArray *file_names;  // Names of files in the directory.
+    StrArray *filenames;  // Names of files in the directory.
 } GetDirContentResult;
 
 // Caller should take ownership of the pointer to the directory contents data
