@@ -10,7 +10,7 @@
 
 #include "filename_escape.h"
 
-#define SINGLE_ROW_SPACING 2    // spacing between file names in single row terminal output
+#define SINGLE_ROW_SPACING   2  // spacing between file names in single row terminal output
 #define MULTIPLE_ROW_SPACING 2  // trailing spacing in columns in multi row terminal output
 
 enum TTYCheckStatus {
@@ -75,6 +75,8 @@ typedef struct {
 } WriteResult;
 
 static WriteResult write_single_row_contents(const StrArray *filenames) {
+    assert(filenames);
+
     const size_t arr_size = filenames->size;
 
     if (arr_size == 0) {
@@ -102,6 +104,8 @@ static WriteResult write_single_row_contents(const StrArray *filenames) {
 }
 
 static WriteResult write_one_file_per_line(const StrArray *filenames) {
+    assert(filenames);
+
     for (int i = 0; i < filenames->size; i++) {
         if (fprintf(stdout, "%s\n", filenames->arr[i]) < 0) {
             return (WriteResult) { .succeeded = false, .error_code = errno };
@@ -149,14 +153,25 @@ static WriteResult write_multiple_rows_contents(const StrArray *filenames, int t
     // Print escaped filenames in columns
     for (int i = 0; i < escaped_filenames->size; i++) {
         if (col_idx >= max_cols) {
-            fprintf(stdout, "%c", '\n');
+            if (fprintf(stdout, "%c", '\n') < 0) {
+                free(filename_col_str);
+                str_array_free(escaped_filenames);
+                return (WriteResult) { .succeeded = false, .error_code = errno };
+            }
             col_idx = 0;
         }
         const size_t cur_len = strlen(escaped_filenames->arr[i]);
         memcpy(filename_col_str, escaped_filenames->arr[i], cur_len);
         memset(filename_col_str + cur_len, ' ', filename_col_width - cur_len);
         filename_col_str[filename_col_width] = '\0';
-        fprintf(stdout, "%s", filename_col_str);
+
+
+        if (fprintf(stdout, "%s", filename_col_str) < 0) {
+            free(filename_col_str);
+            str_array_free(escaped_filenames);
+            return (WriteResult) { .succeeded = false, .error_code = errno };
+        }
+
         col_idx++;
     }
     
@@ -178,32 +193,43 @@ static WriteResult write_content_terminal(const StrArray *filenames, const OptCo
     return write_multiple_rows_contents(filenames, tty_cols);
 }
 
+static WriteResult write_content_other(const StrArray *filenames, const OptConf *conf) {
+    for (int i = 0; i < filenames->size; i++) {
+        if (fprintf(stdout, "%s\n", filenames->arr[i]) < 0) {
+            return (WriteResult) { .succeeded = false, .error_code = errno };
+        }
+    }
+
+    return (WriteResult) { .succeeded = true, .error_code = 0 };
+}
+
 WriteDirContentsResult write_dir_contents(const StrArray *filenames, const OptConf *conf) {
     const TTYCheckResult tty_check_result = check_stdout_tty();
     switch (tty_check_result.status) {
-        case TTY_CHECK_IS_TTY:
+        case TTY_CHECK_IS_TTY: {
             const WriteResult write_result = write_content_terminal(filenames, conf);
             return (WriteDirContentsResult) {
                 .succeeded = write_result.succeeded,
                 .error_code = write_result.error_code,
             };
-        // TODO: Implement the rest of the cases.
-        case TTY_CHECK_IS_NOT_TTY:
-            assert(false && "Not Implemented Yet");
+        }
+        case TTY_CHECK_IS_NOT_TTY: {
+            const WriteResult write_result = write_content_other(filenames, conf);
             return (WriteDirContentsResult) {
-            .succeeded = false,
-            .error_code = 0,
+                .succeeded = write_result.succeeded,
+                .error_code = write_result.error_code,
             };
+        }
         case TTY_CHECK_ERROR:
             return (WriteDirContentsResult) {
             .succeeded = false,
             .error_code = tty_check_result.error_code,
             };
-        default:
-            assert(false && "Invalid enum value");
-            return (WriteDirContentsResult) {
-            .succeeded = false,
-            .error_code = 0,
-            };
     }
+
+    // Invalid enum value in debug and release builds should abort
+    // process execution because such situation must not happen
+    // in a correct program.
+    assert(false && "Invalid enum value.");
+    abort();
 }
