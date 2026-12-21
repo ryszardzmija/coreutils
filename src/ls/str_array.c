@@ -67,8 +67,8 @@ void str_array_free(StrArray *str_arr) {
             free(str_arr->arr[i]);
         }
         free(str_arr->arr);
+        free(str_arr);
     }
-    free(str_arr);
 }
 
 int str_array_reserve(StrArray *str_arr, size_t capacity) {

@@ -10,4 +10,5 @@ add_executable(ls
         src/ls/dir_content.c
         src/ls/output_writer.c
         src/ls/filename_escape.c
+        src/ls/dyn_array.c
 )

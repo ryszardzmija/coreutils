@@ -4,6 +4,9 @@
 #include "opt_conf.h"
 #include "str_array.h"
 
+// TODO: Consider having a generic error status
+// TODO: where error is reported by setting error
+// TODO: code to ENOMEM.
 enum ParseStatus {
     PARSE_STATUS_SUCCEEDED,
     PARSE_STATUS_FAILED_MISSING_REQ_ARG,

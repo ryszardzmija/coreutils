@@ -6,59 +6,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-static GetDirContentResult get_dir_stream_open_failure_result(const char *path) {
-    GetDirContentResult result = { .succeeded = false, .err_msg = NULL, .filenames = NULL };
-
-    const char *fmt_str = "error: could not open directory %s";
-    // Take into account the fact that %s is replaced by path in the format string in the calculation.
-    char *err_msg = malloc(strlen(path) + strlen(fmt_str) - 1);
-    if (err_msg == NULL) {
-        return result;
-    }
-
-    sprintf(err_msg, fmt_str, path);
-    result.err_msg = err_msg;
-
-    return result;
-}
-
-static GetDirContentResult get_oom_result() {
-    GetDirContentResult result = { .succeeded = false, .err_msg = NULL, .filenames = NULL };
-
-    // Make sure that the error message is dynamically allocated such that
-    // it can be released using free().
-    const char *err_msg_content = "error: out of memory";
-    char *err_msg = malloc(strlen(err_msg_content) + 1);
-    if (err_msg == NULL) {
-        return result;
-    }
-
-    strcpy(err_msg, err_msg_content);
-    result.err_msg = err_msg;
-
-    return result;
-}
-
-static GetDirContentResult get_dir_stream_read_failure_result(int error) {
-    GetDirContentResult result = { .succeeded = false, .err_msg = NULL, .filenames = NULL };
-    char *err_msg_content;
-    if (error == EBADF) {
-        err_msg_content = "error: invalid directory stream descriptor";
-    } else {
-        err_msg_content = "error: unknown error";
-    }
-
-    char *err_msg = malloc(strlen(err_msg_content) + 1);
-    if (err_msg == NULL) {
-        return result;
-    }
-
-    strcpy(err_msg, err_msg_content);
-    result.err_msg = err_msg;
-
-    return result;
-}
-
 // Checks whether a string is a dot ref ('.' or '..') under
 // the assumption that it has at least one non-null character,
 // and it begins with a dot.
@@ -79,16 +26,36 @@ static bool is_dot_ref(const char *str) {
     return false;
 }
 
-GetDirContentResult get_dir_contents(const OptConf *conf, const char *path) {
+static void free_dir_info(void *p) {
+    DirInfo *dir_info = p;
+    free((void *) dir_info->dir_path);
+    str_array_free(dir_info->filenames);
+}
+
+enum ReadEntriesStatus {
+    READ_ENTRIES_SUCCEEDED,
+    READ_ENTRIES_ERROR,
+};
+
+typedef struct {
+    enum ReadEntriesStatus status;
+
+    union {
+        DirInfo entries;
+        int error_code;
+    };
+} ReadEntriesResult;
+
+static ReadEntriesResult read_entries(const OptConf *conf, const char *path) {
     DIR *dir_stream = opendir(path);
     if (dir_stream == NULL) {
-        return get_dir_stream_open_failure_result(path);
+        return (ReadEntriesResult) { .status = READ_ENTRIES_ERROR, .error_code = ENOMEM };
     }
 
-    StrArray *filename_arr = str_array_alloc(1);
-    if (filename_arr == NULL) {
+    StrArray *filenames = str_array_alloc(1);
+    if (filenames == NULL) {
         closedir(dir_stream);
-        return get_oom_result();
+        return (ReadEntriesResult) { .status = READ_ENTRIES_ERROR, .error_code = ENOMEM };
     }
 
     errno = 0;  // Set errno to zero to distinguish between end-of-stream and failure.
@@ -105,31 +72,95 @@ GetDirContentResult get_dir_contents(const OptConf *conf, const char *path) {
             }
         }
 
-        if (str_array_push_copy(filename_arr, entry->d_name)) {
+        if (str_array_push_copy(filenames, entry->d_name)) {
             closedir(dir_stream);
-            str_array_free(filename_arr);
-            return get_oom_result();
+            str_array_free(filenames);
+            return (ReadEntriesResult) { .status = READ_ENTRIES_ERROR, .error_code = ENOMEM };
         }
     }
 
     if (errno) {
-        const int error = errno;
+        const int error_code = errno;
         closedir(dir_stream);
-        str_array_free(filename_arr);
-        return get_dir_stream_read_failure_result(error);
+        str_array_free(filenames);
+        return (ReadEntriesResult) { .status = READ_ENTRIES_ERROR, .error_code = error_code };
     }
 
-    // Best-effort closure of the directory stream.
+    // Ignore return value, because regardless we are
+    // returning the successful result.
     closedir(dir_stream);
 
-    return (GetDirContentResult) { .succeeded = true, .err_msg = NULL, .filenames = filename_arr };
+    // Decouple dependence on knowing the lifetime of the string passed as an argument.
+    char *path_cpy = malloc(strlen(path) + 1);
+    if (path_cpy == NULL) {
+        str_array_free(filenames);
+        return (ReadEntriesResult) { .status = READ_ENTRIES_ERROR, .error_code = ENOMEM };
+    }
+    strcpy(path_cpy, path);
+
+    return (ReadEntriesResult) { .status = READ_ENTRIES_SUCCEEDED, .entries = { .dir_path = path_cpy, .filenames = filenames} };
 }
 
-void dir_contents_free_result(GetDirContentResult *content_result) {
-    if (content_result) {
-        if (content_result->err_msg) {
-            free(content_result->err_msg);
-            content_result->err_msg = NULL;
+GetDirContentResult get_dir_contents(const OptConf *conf, const StrArray *paths) {
+    assert(conf);
+    assert(paths);
+
+    DynArray *dir_contents = dyn_array_alloc(paths->size, sizeof(DirInfo));
+    if (dir_contents == NULL) {
+        return (GetDirContentResult) { .status = GET_CONTENT_STATUS_ERROR, .error_code = ENOMEM };
+    }
+    dyn_array_set_free_callback(dir_contents, free_dir_info);
+
+    if (paths->size == 0) {
+        const ReadEntriesResult res = read_entries(conf, ".");
+        switch (res.status) {
+            case READ_ENTRIES_SUCCEEDED:
+                if (dyn_array_push(dir_contents, &res.entries)) {
+                    dyn_array_free(dir_contents);
+                    return (GetDirContentResult) {
+                        .status = GET_CONTENT_STATUS_ERROR,
+                        .error_code = ENOMEM,
+                    };
+                }
+                return (GetDirContentResult) {
+                    .status = GET_CONTENT_STATUS_SUCCEEDED,
+                    .dir_contents = dir_contents,
+                };
+            case READ_ENTRIES_ERROR:
+                dyn_array_free(dir_contents);
+                return (GetDirContentResult) {
+                    .status = GET_CONTENT_STATUS_ERROR,
+                    .error_code = res.error_code,
+                };
+            default:
+                assert(false && "Invalid enum value.");
+                abort();
         }
     }
+
+    for (int i = 0; i < paths->size; i++) {
+        ReadEntriesResult res = read_entries(conf, paths->arr[i]);
+        switch (res.status) {
+            case READ_ENTRIES_SUCCEEDED:
+                if (dyn_array_push(dir_contents, &res.entries)) {
+                    dyn_array_free(dir_contents);
+                    return (GetDirContentResult) {
+                        .status = GET_CONTENT_STATUS_ERROR,
+                        .error_code = ENOMEM,
+                    };
+                }
+                break;
+            case READ_ENTRIES_ERROR:
+                dyn_array_free(dir_contents);
+                return (GetDirContentResult) {
+                    .status = GET_CONTENT_STATUS_ERROR,
+                    .error_code = res.error_code,
+                };
+            default:
+                assert(false && "Invalid enum value.");
+                abort();
+        }
+    }
+
+    return (GetDirContentResult) { .status = GET_CONTENT_STATUS_SUCCEEDED, .dir_contents = dir_contents };
 }

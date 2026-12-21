@@ -2,14 +2,19 @@
 #define COREUTILS_LS_OUTPUT_WRITER_H
 
 #include "opt_conf.h"
-#include "str_array.h"
+#include "dyn_array.h"
+
+enum WriteDirContentStatus {
+    WRITE_DIR_CONTENT_SUCCEEDED,
+    WRITE_DIR_CONTENT_ERROR,
+};
 
 typedef struct {
-    bool succeeded;
+    enum WriteDirContentStatus status;
     int error_code;
-} WriteDirContentsResult;
+} WriteDirContentResult;
 
-// Writes the directory contents to stdout.
-WriteDirContentsResult write_dir_contents(const StrArray *filenames, const OptConf *conf);
+// Write the contents of provided directories to stdout.
+WriteDirContentResult write_dir_content(const OptConf *conf, const DynArray *dirs);
 
 #endif // COREUTILS_LS_OUTPUT_WRITER_H

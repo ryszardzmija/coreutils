@@ -9,6 +9,8 @@
 #include <unistd.h>
 
 #include "filename_escape.h"
+#include "str_array.h"
+#include "dir_content.h"
 
 #define SINGLE_ROW_SPACING   2  // spacing between file names in single row terminal output
 #define MULTIPLE_ROW_SPACING 2  // trailing spacing in columns in multi row terminal output
@@ -40,24 +42,27 @@ static TTYCheckResult check_stdout_tty(void) {
 
 // Assuming that STDOUT_FILENO refers to a terminal device returns the number
 // of columns that the kernel sees for the terminal.
-static int get_terminal_cols() {
+static int get_terminal_cols(void) {
     struct winsize sz;
     ioctl(STDOUT_FILENO, TIOCGWINSZ, &sz);
     return sz.ws_col;
 }
 
-static bool check_contents_fit_single_row(const StrArray *filenames, int cols) {
+static bool check_contents_fit_single_row(const StrArray *filenames, int tty_cols) {
+    assert(filenames);
+    assert(tty_cols > 0);
+
     if (filenames->size == 0) {
         return true;
     }
 
     const size_t req_spacing = (filenames->size - 1) * SINGLE_ROW_SPACING;
 
-    if (req_spacing >= cols) {
+    if (req_spacing >= tty_cols) {
         return false;
     }
 
-    const size_t max_cum_len = cols - req_spacing;
+    const size_t max_cum_len = tty_cols - req_spacing;
     size_t cur_len = 0;
     for (int i = 0; i < filenames->size; i++) {
         cur_len += strlen(filenames->arr[i]);
@@ -103,7 +108,7 @@ static WriteResult write_single_row_contents(const StrArray *filenames) {
     return (WriteResult) { .succeeded = true, .error_code = 0 };
 }
 
-static WriteResult write_one_file_per_line(const StrArray *filenames) {
+static WriteResult write_one_file_per_line_single(const StrArray *filenames) {
     assert(filenames);
 
     for (int i = 0; i < filenames->size; i++) {
@@ -113,6 +118,34 @@ static WriteResult write_one_file_per_line(const StrArray *filenames) {
     }
 
     return (WriteResult) { .succeeded = true, .error_code = errno };
+}
+
+static WriteResult write_one_file_per_line(const DynArray *dirs) {
+    assert(dirs);
+    assert(dirs->size > 0);
+
+    if (dirs->size == 1) {
+        const DirInfo *dir_info = dyn_array_get(dirs, 0);
+        return write_one_file_per_line_single(dir_info->filenames);
+    }
+
+    for (int i = 0; i < dirs->size; i++) {
+        const DirInfo *dir_info = dyn_array_get(dirs, i);
+        if (fprintf(stdout, "%s:\n", dir_info->dir_path) < 0) {
+            return (WriteResult) { .succeeded = false, .error_code = errno };
+        }
+        const WriteResult res = write_one_file_per_line_single(dir_info->filenames);
+        if (!res.succeeded) {
+            return res;
+        }
+        if (i < dirs->size - 1) {
+            if (fprintf(stdout, "%c", '\n') < 0) {
+                return (WriteResult) { .succeeded = false, .error_code = errno };
+            }
+        }
+    }
+
+    return (WriteResult) { .succeeded = true, .error_code = 0 };
 }
 
 static WriteResult write_multiple_rows_contents(const StrArray *filenames, int tty_cols) {
@@ -174,26 +207,102 @@ static WriteResult write_multiple_rows_contents(const StrArray *filenames, int t
 
         col_idx++;
     }
-    
+
+    if (fprintf(stdout, "%c", '\n') < 0) {
+        free(filename_col_str);
+        str_array_free(escaped_filenames);
+        return (WriteResult) { .succeeded = false, .error_code = errno };
+    }
+
     free(filename_col_str);
     str_array_free(escaped_filenames);
     return (WriteResult) { .succeeded = true, .error_code = 0 };
 }
 
-static WriteResult write_content_terminal(const StrArray *filenames, const OptConf *conf) {
+// TODO: Decide whether to keep this. May be overengineering, but dispatch
+// TODO: using switch is more readable than if statements.
+enum OutputMode {
+    OUTPUT_MODE_SINGLE_ROW,
+    OUTPUT_MODE_MULTI_ROW,
+};
+
+static enum OutputMode get_output_mode(const StrArray *filenames, int tty_cols) {
+    assert(filenames);
+    assert(tty_cols > 0);
+
+    if (check_contents_fit_single_row(filenames, tty_cols)) {
+        return OUTPUT_MODE_SINGLE_ROW;
+    }
+
+    return OUTPUT_MODE_MULTI_ROW;
+}
+
+static WriteResult write_content_terminal(const OptConf *conf, const DynArray *dirs) {
+    assert(conf);
+    assert(dirs);
+    assert(dirs->size > 0);
+
     if (conf->one_file_per_line) {
-        return write_one_file_per_line(filenames);
+        return write_one_file_per_line(dirs);
     }
 
     const int tty_cols = get_terminal_cols();
-    if (check_contents_fit_single_row(filenames, tty_cols)) {
-        return write_single_row_contents(filenames);
+
+    // Style is chosen separately for each directory based on the entries.
+    if (dirs->size == 1) {
+        const DirInfo *dir_info = dyn_array_get(dirs, 0);
+        switch (get_output_mode(dir_info->filenames, tty_cols)) {
+            case OUTPUT_MODE_SINGLE_ROW:
+                return write_single_row_contents(dir_info->filenames);
+            case OUTPUT_MODE_MULTI_ROW:
+                return write_multiple_rows_contents(dir_info->filenames, tty_cols);
+            default:
+                assert(false && "Invalid enum value.");
+                abort();
+        }
     }
 
-    return write_multiple_rows_contents(filenames, tty_cols);
+    for (int i = 0; i < dirs->size; i++) {
+        const DirInfo *dir_info = dyn_array_get(dirs, i);
+        if (fprintf(stdout, "%s:\n", dir_info->dir_path) < 0) {
+            return (WriteResult) { .succeeded = false, .error_code = errno };
+        }
+
+        switch (get_output_mode(dir_info->filenames, tty_cols)) {
+            WriteResult res;
+            case OUTPUT_MODE_SINGLE_ROW:
+                res = write_single_row_contents(dir_info->filenames);
+                if (!res.succeeded) {
+                    return res;
+                }
+                break;
+            case OUTPUT_MODE_MULTI_ROW:
+                res = write_multiple_rows_contents(dir_info->filenames, tty_cols);
+                if (!res.succeeded) {
+                    return res;
+                }
+                break;
+            default:
+                assert(false && "Invalid enum value.");
+                abort();
+        }
+
+        if (i < dirs->size - 1) {
+            if (fprintf(stdout, "%c", '\n') < 0) {
+                return (WriteResult) { .succeeded = false, .error_code = errno };
+            }
+        }
+    }
+
+    return (WriteResult) { .succeeded = true, .error_code = 0 };
 }
 
-static WriteResult write_content_other(const StrArray *filenames, const OptConf *conf) {
+// Note: Some of this functionality duplicates code executed for -1 option for a terminal stdout.
+// It might be valuable to keep these separate as coupling terminal and non-terminal code might be confusing.
+static WriteResult write_content_other_single(const OptConf *conf, const StrArray *filenames) {
+    assert(filenames);
+    assert(conf);
+
     for (int i = 0; i < filenames->size; i++) {
         if (fprintf(stdout, "%s\n", filenames->arr[i]) < 0) {
             return (WriteResult) { .succeeded = false, .error_code = errno };
@@ -203,27 +312,74 @@ static WriteResult write_content_other(const StrArray *filenames, const OptConf 
     return (WriteResult) { .succeeded = true, .error_code = 0 };
 }
 
-WriteDirContentsResult write_dir_contents(const StrArray *filenames, const OptConf *conf) {
+static WriteResult write_content_other(const OptConf *conf, const DynArray *dirs) {
+    assert(conf);
+    assert(dirs);
+    assert(dirs->size > 0);
+
+    if (dirs->size == 1) {
+        const DirInfo *dir_info = dyn_array_get(dirs, 0);
+        return write_content_other_single(conf, dir_info->filenames);
+    }
+
+    for (int i = 0; i < dirs->size; i++) {
+        const DirInfo *dir_info = dyn_array_get(dirs, i);
+        if (fprintf(stdout, "%s:\n", dir_info->dir_path) < 0) {
+            return (WriteResult) { .succeeded = false, .error_code = errno };
+        }
+        const WriteResult res = write_content_other_single(conf, dir_info->filenames);
+        if (!res.succeeded) {
+            return res;
+        }
+        if (i < dirs->size - 1) {
+            if (fprintf(stdout, "%c", '\n') < 0) {
+                return (WriteResult) { .succeeded = false, .error_code = errno };
+            }
+        }
+    }
+
+    return (WriteResult) { .succeeded = true, .error_code = 0 };
+}
+
+WriteDirContentResult write_dir_content(const OptConf *conf, const DynArray *dirs) {
+    assert(conf);
+    assert(dirs);
+    assert(dirs->size > 0);
+
     const TTYCheckResult tty_check_result = check_stdout_tty();
     switch (tty_check_result.status) {
         case TTY_CHECK_IS_TTY: {
-            const WriteResult write_result = write_content_terminal(filenames, conf);
-            return (WriteDirContentsResult) {
-                .succeeded = write_result.succeeded,
-                .error_code = write_result.error_code,
+            const WriteResult write_result = write_content_terminal(conf, dirs);
+            if (!write_result.succeeded) {
+                return (WriteDirContentResult) {
+                    .status = WRITE_DIR_CONTENT_ERROR,
+                    .error_code = write_result.error_code,
+                };
+            }
+
+            return (WriteDirContentResult) {
+                .status = WRITE_DIR_CONTENT_SUCCEEDED,
+                .error_code = 0,
             };
         }
         case TTY_CHECK_IS_NOT_TTY: {
-            const WriteResult write_result = write_content_other(filenames, conf);
-            return (WriteDirContentsResult) {
-                .succeeded = write_result.succeeded,
-                .error_code = write_result.error_code,
+            const WriteResult write_result = write_content_other(conf, dirs);
+            if (!write_result.succeeded) {
+                return (WriteDirContentResult) {
+                    .status = WRITE_DIR_CONTENT_ERROR,
+                    .error_code = write_result.error_code,
+                };
+            }
+
+            return (WriteDirContentResult) {
+                .status = WRITE_DIR_CONTENT_SUCCEEDED,
+                .error_code = 0,
             };
         }
         case TTY_CHECK_ERROR:
-            return (WriteDirContentsResult) {
-            .succeeded = false,
-            .error_code = tty_check_result.error_code,
+            return (WriteDirContentResult) {
+                .status = WRITE_DIR_CONTENT_ERROR,
+                .error_code = tty_check_result.error_code,
             };
     }
 
