@@ -49,7 +49,7 @@ typedef struct {
 static ReadEntriesResult read_entries(const OptConf *conf, const char *path) {
     DIR *dir_stream = opendir(path);
     if (dir_stream == NULL) {
-        return (ReadEntriesResult) { .status = READ_ENTRIES_ERROR, .error_code = ENOMEM };
+        return (ReadEntriesResult) { .status = READ_ENTRIES_ERROR, .error_code = errno };
     }
 
     StrArray *filenames = str_array_alloc(1);
