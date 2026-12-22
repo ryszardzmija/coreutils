@@ -74,15 +74,47 @@ static bool check_contents_fit_single_row(const StrArray *filenames, int tty_col
     return true;
 }
 
+// TODO: Escaping filenames should be statistically rare operations since most filenames
+// TODO: should not need escaping on systems following Unix conventions. Reusing existing
+// TODO: allocation for a filename that does not need escaping would be more efficient, however
+// TODO: this complicates the handling of lifetime and ownership. A solution would be an array
+// TODO: storing pointers to strings some of which are owned by another array (filenames not needing
+// TODO: escaping) and the other would need to be pointers to owned memory and these need to be released.
+// TODO: We would need a separate data structure that accomplished this and tracks on an element by element
+// TODO: basis whether it needs to free each element. This might be an interesting optimization, but
+// TODO: let's leave this code for now as it is less error-prone.
+static StrArray *get_escaped_filenames(const StrArray *filenames) {
+    assert(filenames);
+
+    StrArray *escaped_filenames = str_array_alloc(filenames->size);
+    if (escaped_filenames == NULL) {
+        return NULL;
+    }
+
+    for (int i = 0; i < filenames->size; i++) {
+        char *escaped_filename = get_escaped_filename(filenames->arr[i]);
+        if (escaped_filename == NULL) {
+            str_array_free(escaped_filenames);
+            return NULL;
+        }
+        if (str_array_push_owned(escaped_filenames, escaped_filename)) {
+            str_array_free(escaped_filenames);
+            return NULL;
+        }
+    }
+
+    return escaped_filenames;
+}
+
 typedef struct {
     bool succeeded;
     int error_code;
 } WriteResult;
 
-static WriteResult write_single_row_contents(const StrArray *filenames) {
-    assert(filenames);
+static WriteResult write_single_row_contents(const StrArray *escaped_filenames) {
+    assert(escaped_filenames);
 
-    const size_t arr_size = filenames->size;
+    const size_t arr_size = escaped_filenames->size;
 
     if (arr_size == 0) {
         return (WriteResult) { .succeeded = true, .error_code = 0 };
@@ -96,23 +128,23 @@ static WriteResult write_single_row_contents(const StrArray *filenames) {
     fmt_str[SINGLE_ROW_SPACING + 2] = '\0';
 
     for (int i = 0; i < arr_size - 1; i++) {
-        if (fprintf(stdout, fmt_str, filenames->arr[i]) < 0) {
+        if (fprintf(stdout, fmt_str, escaped_filenames->arr[i]) < 0) {
             return (WriteResult) { .succeeded = false, .error_code = errno };
         }
     }
 
-    if (fprintf(stdout, "%s\n", filenames->arr[arr_size - 1]) < 0) {
+    if (fprintf(stdout, "%s\n", escaped_filenames->arr[arr_size - 1]) < 0) {
         return (WriteResult) { .succeeded = false, .error_code = errno };
     }
 
     return (WriteResult) { .succeeded = true, .error_code = 0 };
 }
 
-static WriteResult write_one_file_per_line_single(const StrArray *filenames) {
-    assert(filenames);
+static WriteResult write_one_file_per_line_single(const StrArray *escaped_filenames) {
+    assert(escaped_filenames);
 
-    for (int i = 0; i < filenames->size; i++) {
-        if (fprintf(stdout, "%s\n", filenames->arr[i]) < 0) {
+    for (int i = 0; i < escaped_filenames->size; i++) {
+        if (fprintf(stdout, "%s\n", escaped_filenames->arr[i]) < 0) {
             return (WriteResult) { .succeeded = false, .error_code = errno };
         }
     }
@@ -126,7 +158,15 @@ static WriteResult write_one_file_per_line(const DynArray *dirs) {
 
     if (dirs->size == 1) {
         const DirInfo *dir_info = dyn_array_get(dirs, 0);
-        return write_one_file_per_line_single(dir_info->filenames);
+
+        StrArray *escaped_filenames = get_escaped_filenames(dir_info->filenames);
+        if (escaped_filenames == NULL) {
+            return (WriteResult) { .succeeded = false, .error_code = ENOMEM };
+        }
+
+        const WriteResult write_result = write_one_file_per_line_single(escaped_filenames);
+        str_array_free(escaped_filenames);
+        return write_result;
     }
 
     for (int i = 0; i < dirs->size; i++) {
@@ -134,7 +174,15 @@ static WriteResult write_one_file_per_line(const DynArray *dirs) {
         if (fprintf(stdout, "%s:\n", dir_info->dir_path) < 0) {
             return (WriteResult) { .succeeded = false, .error_code = errno };
         }
-        const WriteResult res = write_one_file_per_line_single(dir_info->filenames);
+
+        StrArray *escaped_filenames = get_escaped_filenames(dir_info->filenames);
+        if (escaped_filenames == NULL) {
+            return (WriteResult) { .succeeded = false, .error_code = ENOMEM };
+        }
+
+        const WriteResult res = write_one_file_per_line_single(escaped_filenames);
+        str_array_free(escaped_filenames);
+
         if (!res.succeeded) {
             return res;
         }
@@ -148,26 +196,14 @@ static WriteResult write_one_file_per_line(const DynArray *dirs) {
     return (WriteResult) { .succeeded = true, .error_code = 0 };
 }
 
-static WriteResult write_multiple_rows_contents(const StrArray *filenames, int tty_cols) {
-    assert(filenames);
+static WriteResult write_multiple_rows_contents(const StrArray *escaped_filenames, int tty_cols) {
+    assert(escaped_filenames);
     assert(tty_cols > 0);
-    
-    StrArray *escaped_filenames = str_array_alloc(filenames->size);
-    if (escaped_filenames == NULL) {
-        return (WriteResult) { .succeeded = false, .error_code = ENOMEM };
-    }
 
-    // Get escaped filenames and find the longest one.
     size_t max_esc_len = 0;
-    for (int i = 0; i < filenames->size; i++) {
-        char *esc_name = get_escaped_filename(filenames->arr[i]);
-        if (esc_name == NULL) {
-            str_array_free(escaped_filenames);
-            return (WriteResult) { .succeeded = false, .error_code = ENOMEM };
-        }
-        const size_t esc_len = strlen(esc_name);
+    for (int i = 0; i < escaped_filenames->size; i++) {
+        const size_t esc_len = strlen(escaped_filenames->arr[i]);
         max_esc_len = esc_len > max_esc_len ? esc_len : max_esc_len;
-        str_array_push_owned(escaped_filenames, esc_name);
     }
 
     // Calculate column width and number of columns.
@@ -178,7 +214,6 @@ static WriteResult write_multiple_rows_contents(const StrArray *filenames, int t
     
     char *filename_col_str = malloc(filename_col_width + 1);
     if (filename_col_str == NULL) {
-        str_array_free(escaped_filenames);
         return (WriteResult) { .succeeded = false, .error_code = ENOMEM };
     }
     
@@ -188,7 +223,6 @@ static WriteResult write_multiple_rows_contents(const StrArray *filenames, int t
         if (col_idx >= max_cols) {
             if (fprintf(stdout, "%c", '\n') < 0) {
                 free(filename_col_str);
-                str_array_free(escaped_filenames);
                 return (WriteResult) { .succeeded = false, .error_code = errno };
             }
             col_idx = 0;
@@ -201,7 +235,6 @@ static WriteResult write_multiple_rows_contents(const StrArray *filenames, int t
 
         if (fprintf(stdout, "%s", filename_col_str) < 0) {
             free(filename_col_str);
-            str_array_free(escaped_filenames);
             return (WriteResult) { .succeeded = false, .error_code = errno };
         }
 
@@ -210,12 +243,10 @@ static WriteResult write_multiple_rows_contents(const StrArray *filenames, int t
 
     if (fprintf(stdout, "%c", '\n') < 0) {
         free(filename_col_str);
-        str_array_free(escaped_filenames);
         return (WriteResult) { .succeeded = false, .error_code = errno };
     }
 
     free(filename_col_str);
-    str_array_free(escaped_filenames);
     return (WriteResult) { .succeeded = true, .error_code = 0 };
 }
 
@@ -251,40 +282,56 @@ static WriteResult write_content_terminal(const OptConf *conf, const DynArray *d
     // Style is chosen separately for each directory based on the entries.
     if (dirs->size == 1) {
         const DirInfo *dir_info = dyn_array_get(dirs, 0);
-        switch (get_output_mode(dir_info->filenames, tty_cols)) {
+        StrArray *escaped_filenames = get_escaped_filenames(dir_info->filenames);
+        if (escaped_filenames == NULL) {
+            return (WriteResult) { .succeeded = false, .error_code = ENOMEM };
+        }
+
+        WriteResult write_result;
+        switch (get_output_mode(escaped_filenames, tty_cols)) {
             case OUTPUT_MODE_SINGLE_ROW:
-                return write_single_row_contents(dir_info->filenames);
+                write_result = write_single_row_contents(escaped_filenames);
+                break;
             case OUTPUT_MODE_MULTI_ROW:
-                return write_multiple_rows_contents(dir_info->filenames, tty_cols);
+                write_result = write_multiple_rows_contents(escaped_filenames, tty_cols);
+                break;
             default:
                 assert(false && "Invalid enum value.");
                 abort();
         }
+
+        str_array_free(escaped_filenames);
+        return write_result;
     }
 
     for (int i = 0; i < dirs->size; i++) {
         const DirInfo *dir_info = dyn_array_get(dirs, i);
+        StrArray *escaped_filenames = get_escaped_filenames(dir_info->filenames);
+        if (escaped_filenames == NULL) {
+            return (WriteResult) { .succeeded = false, .error_code = ENOMEM };
+        }
+
         if (fprintf(stdout, "%s:\n", dir_info->dir_path) < 0) {
             return (WriteResult) { .succeeded = false, .error_code = errno };
         }
 
-        switch (get_output_mode(dir_info->filenames, tty_cols)) {
-            WriteResult res;
+        WriteResult res;
+        switch (get_output_mode(escaped_filenames, tty_cols)) {
             case OUTPUT_MODE_SINGLE_ROW:
-                res = write_single_row_contents(dir_info->filenames);
-                if (!res.succeeded) {
-                    return res;
-                }
+                res = write_single_row_contents(escaped_filenames);
                 break;
             case OUTPUT_MODE_MULTI_ROW:
-                res = write_multiple_rows_contents(dir_info->filenames, tty_cols);
-                if (!res.succeeded) {
-                    return res;
-                }
+                res = write_multiple_rows_contents(escaped_filenames, tty_cols);
                 break;
             default:
                 assert(false && "Invalid enum value.");
                 abort();
+        }
+
+        str_array_free(escaped_filenames);
+
+        if (!res.succeeded) {
+            return res;
         }
 
         if (i < dirs->size - 1) {
@@ -298,7 +345,7 @@ static WriteResult write_content_terminal(const OptConf *conf, const DynArray *d
 }
 
 // Note: Some of this functionality duplicates code executed for -1 option for a terminal stdout.
-// It might be valuable to keep these separate as coupling terminal and non-terminal code might be confusing.
+// It might be valuable to keep these separate as coupling terminal and non-terminal output code might be confusing.
 static WriteResult write_content_other_single(const OptConf *conf, const StrArray *filenames) {
     assert(filenames);
     assert(conf);
