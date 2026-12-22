@@ -17,14 +17,14 @@ int main(int argc, char **argv) {
             conf = parse_result.parsed_input.conf;
             paths = parse_result.parsed_input.paths;
             break;
-        case PARSE_STATUS_FAILED_UNRECOGNIZED_OPT:
+        case PARSE_STATUS_ERROR_UNRECOGNIZED_OPT:
             fprintf(stderr, "error: unexpected argument '-%c' found\n", parse_result.failed_opt);
             return EXIT_FAILURE;
-        case PARSE_STATUS_FAILED_MISSING_REQ_ARG:
+        case PARSE_STATUS_ERROR_MISSING_REQ_ARG:
             fprintf(stderr, "error: a value is required for '-%c' but none was supplied\n", parse_result.failed_opt);
             return EXIT_FAILURE;
-        case PARSE_STATUS_FAILED_OOM:
-            fprintf(stderr, "%s\n", "error: out of memory");
+        case PARSE_STATUS_ERROR:
+            fprintf(stderr, "error: %s\n", strerror(parse_result.error_code));
             return EXIT_FAILURE;
         default:
             assert(false && "Invalid enum value.");

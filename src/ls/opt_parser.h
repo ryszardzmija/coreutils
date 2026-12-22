@@ -9,9 +9,9 @@
 // TODO: code to ENOMEM.
 enum ParseStatus {
     PARSE_STATUS_SUCCEEDED,
-    PARSE_STATUS_FAILED_MISSING_REQ_ARG,
-    PARSE_STATUS_FAILED_UNRECOGNIZED_OPT,
-    PARSE_STATUS_FAILED_OOM,
+    PARSE_STATUS_ERROR_MISSING_REQ_ARG,
+    PARSE_STATUS_ERROR_UNRECOGNIZED_OPT,
+    PARSE_STATUS_ERROR,
 };
 
 typedef struct {
@@ -26,6 +26,7 @@ typedef struct {
     union {
         ParsedInput parsed_input;
         char failed_opt;
+        int error_code;
     };
 } CmdArgsParseResult;
 

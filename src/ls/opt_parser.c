@@ -4,24 +4,9 @@
 #include <assert.h>
 #include <stdbool.h>
 #include <stdlib.h>
+#include <errno.h>
 
 #include "opt_conf.h"
-
-static void apply_hidden_file_display(OptConf *conf, char opt) {
-    switch (opt) {
-        case 'a':
-            conf->hfd = HIDDEN_FILES_IGNORE_NONE;
-            break;
-        case 'A':
-            if (conf->hfd == HIDDEN_FILES_IGNORE_ALL) {
-                conf->hfd = HIDDEN_FILES_IGNORE_DOT_REFS;
-            }
-            break;
-        default:
-            assert(false && "Invalid switch argument.");
-            abort();
-    }
-}
 
 CmdArgsParseResult parse_cmd_args(int argc, char **argv) {
     OptConf conf = {
@@ -35,17 +20,20 @@ CmdArgsParseResult parse_cmd_args(int argc, char **argv) {
         switch (opt) {
             case '?':
                 return (CmdArgsParseResult) {
-                    .status = PARSE_STATUS_FAILED_UNRECOGNIZED_OPT,
+                    .status = PARSE_STATUS_ERROR_UNRECOGNIZED_OPT,
                     .failed_opt = (char) optopt,
                 };
             case ':':
                 return (CmdArgsParseResult) {
-                    .status = PARSE_STATUS_FAILED_MISSING_REQ_ARG,
+                    .status = PARSE_STATUS_ERROR_MISSING_REQ_ARG,
                     .failed_opt = (char) optopt,
                 };
+            // NOTE: For 'a' and 'A' options last one during parsing wins.
             case 'a':
+                conf.hfd = HIDDEN_FILES_IGNORE_NONE;
+                break;
             case 'A':
-                apply_hidden_file_display(&conf, (char) opt);
+                conf.hfd = HIDDEN_FILES_IGNORE_DOT_REFS;
                 break;
             case '1':
                 conf.one_file_per_line = true;
@@ -61,7 +49,8 @@ CmdArgsParseResult parse_cmd_args(int argc, char **argv) {
     StrArray *paths = str_array_alloc(argc - path_ind);
     if (paths == NULL) {
         return (CmdArgsParseResult) {
-            .status = PARSE_STATUS_FAILED_OOM,
+            .status = PARSE_STATUS_ERROR,
+            .error_code = ENOMEM,
         };
     }
 
